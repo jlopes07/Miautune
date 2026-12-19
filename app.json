@@ -18,6 +18,16 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": ["DEFAULT"],
+          "data": [
+            { "scheme": "content", "mimeType": "audio/*" },
+            { "scheme": "file", "mimeType": "audio/*" }
+          ]
+        }
+      ],
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
@@ -29,7 +39,9 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-audio"
+      ["expo-audio", { "enableBackgroundPlayback": true }],
+      ["expo-media-library", { "granularPermissions": ["audio"] }],
+      "expo-sqlite"
     ],
     "extra": {
       "eas": {
