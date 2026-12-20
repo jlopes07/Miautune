@@ -43,6 +43,7 @@ export default function App() {
   const [browserOpen, setBrowserOpen] = useState(false);
   const [seeking, setSeeking] = useState<number | null>(null);
   const [externalTrack, setExternalTrack] = useState<Track | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   // Só as fontes salvas na abertura: mudar `sources` recriaria a playlist. Depois, usamos add/remove.
   const [initialSources] = useState(() => tracks.map((t) => ({ uri: t.uri })));
@@ -60,19 +61,29 @@ export default function App() {
   const current = externalTrack ?? playlistTrack;
   const activePlayer = externalTrack ? externalPlayer : playlist;
   const activeStatus = externalTrack ? externalStatus : status;
+  const statusError = (activeStatus as { error?: { message?: string; code?: number } }).error;
+  const displayError = error ?? (statusError ? `${statusError.message ?? 'Erro de áudio'} (${statusError.code ?? '?'})` : null);
+
+  function showError(e: unknown) {
+    setError(e instanceof Error ? e.message : String(e));
+  }
 
   // Segundo plano + controles na notificação / tela de bloqueio.
   useEffect(() => {
-    setAudioModeAsync({ shouldPlayInBackground: true, interruptionMode: 'doNotMix' });
+    setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
+      interruptionMode: 'doNotMix',
+    }).catch(showError);
   }, []);
 
   useEffect(() => {
-    if (externalTrack) {
-      externalPlayer.setActiveForLockScreen(true, { title: externalTrack.name, artist: 'Miautune' });
-    } else if (playlistTrack) {
-      playlist.setActiveForLockScreen(true, { title: playlistTrack.name, artist: 'Miautune' });
+    if (externalTrack && externalStatus.playing) {
+      externalPlayer.updateLockScreenMetadata({ title: externalTrack.name, artist: 'Miautune' });
+    } else if (playlistTrack && status.playing) {
+      playlist.updateLockScreenMetadata({ title: playlistTrack.name, artist: 'Miautune' });
     }
-  }, [externalTrack, playlistTrack?.uri]);
+  }, [externalTrack, playlistTrack?.uri, externalStatus.playing, status.playing]);
 
   // Persistência.
   useEffect(() => saveTracks(tracks), [tracks]);
@@ -101,11 +112,17 @@ export default function App() {
   }, []);
 
   function handleExternal(uri: string) {
-    playlist.pause();
-    const track = { uri, name: nameFromUri(uri) };
-    setExternalTrack(track);
-    externalPlayer.replace({ uri });
-    externalPlayer.play();
+    try {
+      setError(null);
+      playlist.pause();
+      const track = { uri, name: nameFromUri(uri) };
+      setExternalTrack(track);
+      externalPlayer.replace({ uri });
+      externalPlayer.setActiveForLockScreen(true, { title: track.name, artist: 'Miautune' });
+      externalPlayer.play();
+    } catch (e) {
+      showError(e);
+    }
   }
 
   function stopExternal() {
@@ -128,10 +145,19 @@ export default function App() {
   }
 
   function playAt(index: number) {
-    stopExternal();
-    expected.current = index;
-    playlist.skipTo(index);
-    playlist.play();
+    try {
+      setError(null);
+      stopExternal();
+      expected.current = index;
+      playlist.skipTo(index);
+      const track = tracks[index];
+      if (track) {
+        playlist.setActiveForLockScreen(true, { title: track.name, artist: 'Miautune' });
+      }
+      playlist.play();
+    } catch (e) {
+      showError(e);
+    }
   }
 
   function goToRandom() {
@@ -164,8 +190,19 @@ export default function App() {
 
   function togglePlay() {
     if (!externalTrack && tracks.length === 0) return;
-    if (activeStatus.playing) activePlayer.pause();
-    else activePlayer.play();
+    try {
+      if (activeStatus.playing) {
+        activePlayer.pause();
+        return;
+      }
+      setError(null);
+      if (current) {
+        activePlayer.setActiveForLockScreen(true, { title: current.name, artist: 'Miautune' });
+      }
+      activePlayer.play();
+    } catch (e) {
+      showError(e);
+    }
   }
 
   function stop() {
@@ -187,6 +224,7 @@ export default function App() {
         <Text style={styles.trackName} numberOfLines={1}>
           {current ? current.name : 'Nenhuma música'}
         </Text>
+        {displayError ? <Text style={styles.errorText}>{displayError}</Text> : null}
 
         <Slider
           style={styles.slider}
@@ -274,6 +312,7 @@ const styles = StyleSheet.create({
   title: { color: ACCENT, fontSize: 28, fontWeight: '800', marginBottom: 16 },
   nowPlaying: { backgroundColor: '#1e1a29', borderRadius: 20, padding: 20, marginBottom: 20 },
   trackName: { color: '#fff', fontSize: 18, fontWeight: '600', marginBottom: 8 },
+  errorText: { color: '#ff8a8a', fontSize: 12, marginBottom: 8 },
   slider: { marginHorizontal: -10, height: 36 },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between' },
   time: { color: '#9a93b0', fontSize: 12 },
