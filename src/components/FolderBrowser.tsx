@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Album, AssetField, MediaType, Query, requestPermissionsAsync } from 'expo-media-library';
 import type { Track } from '../storage';
+import { colors, font, spacing } from '../theme';
 
 type Folder = { title: string; tracks: Track[] };
 
@@ -68,7 +69,7 @@ export function FolderBrowser({ visible, onClose, onAdd }: Props) {
         {denied ? (
           <Text style={styles.info}>Permissão negada. Libere o acesso a áudio nas configurações do Android.</Text>
         ) : !folders ? (
-          <ActivityIndicator style={{ marginTop: 32 }} color={ACCENT} />
+          <ActivityIndicator style={{ marginTop: 32 }} color={colors.accent} />
         ) : open ? (
           <FlatList
             data={open.tracks}
@@ -98,16 +99,50 @@ export function FolderBrowser({ visible, onClose, onAdd }: Props) {
   );
 }
 
-const ACCENT = '#a78bfa';
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#121018', paddingTop: 48, paddingHorizontal: 20 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, gap: 12 },
-  back: { color: ACCENT, fontSize: 18 },
-  title: { flex: 1, color: '#fff', fontSize: 20, fontWeight: '700' },
-  action: { color: ACCENT, fontSize: 16, fontWeight: '700' },
-  info: { color: '#9a93b0', textAlign: 'center', marginTop: 32 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#1e1a29' },
-  rowText: { flex: 1, color: '#d6d1e6', fontSize: 15 },
-  count: { color: '#9a93b0', marginLeft: 12 },
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+    paddingTop: 48,
+    paddingHorizontal: spacing.xl,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.lg,
+    gap: spacing.md,
+  },
+  back: { color: colors.accent, fontFamily: font.semibold, fontSize: font.heading },
+  title: {
+    flex: 1,
+    color: colors.text,
+    fontFamily: font.display,
+    fontSize: 20,
+  },
+  action: {
+    color: colors.accent,
+    fontFamily: font.semibold,
+    fontSize: 16,
+  },
+  info: {
+    color: colors.textMuted,
+    fontFamily: font.regular,
+    textAlign: 'center',
+    marginTop: 32,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.card,
+  },
+  rowText: {
+    flex: 1,
+    color: colors.textSecondary,
+    fontFamily: font.semibold,
+    fontSize: font.body,
+  },
+  count: { color: colors.textMuted, fontFamily: font.regular, marginLeft: spacing.md },
 });

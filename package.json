@@ -3,9 +3,13 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
+    "@expo-google-fonts/baloo-2": "^0.4.2",
+    "@expo-google-fonts/nunito": "^0.4.2",
+    "@expo/vector-icons": "^15.0.2",
     "@react-native-community/slider": "5.2.1",
     "expo": "~58.1.4",
     "expo-audio": "~58.0.12",
+    "expo-font": "~58.0.12",
     "expo-media-library": "~58.0.15",
     "expo-sqlite": "~58.0.19",
     "expo-status-bar": "~58.0.6",

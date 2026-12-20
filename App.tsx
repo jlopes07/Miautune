@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, FlatList, Image, Linking, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
+import { useFonts, Baloo2_800ExtraBold } from '@expo-google-fonts/baloo-2';
+import { Nunito_400Regular, Nunito_600SemiBold, Nunito_700Bold } from '@expo-google-fonts/nunito';
 import Slider from '@react-native-community/slider';
 import {
   AudioPlaylistLoopMode,
@@ -12,6 +15,7 @@ import {
 } from 'expo-audio';
 import { FolderBrowser } from './src/components/FolderBrowser';
 import { loadTracks, saveTracks, Track } from './src/storage';
+import { colors, font, iconSize, radius, spacing } from './src/theme';
 
 const NEXT_LOOP: Record<AudioPlaylistLoopMode, AudioPlaylistLoopMode> = {
   none: 'all',
@@ -20,9 +24,9 @@ const NEXT_LOOP: Record<AudioPlaylistLoopMode, AudioPlaylistLoopMode> = {
 };
 
 const LOOP_LABEL: Record<AudioPlaylistLoopMode, string> = {
-  none: '🔁 Desligado',
-  all: '🔁 Todas',
-  single: '🔂 Uma',
+  none: 'Desligado',
+  all: 'Todas',
+  single: 'Uma',
 };
 
 function formatTime(seconds: number): string {
@@ -37,6 +41,12 @@ function nameFromUri(uri: string): string {
 }
 
 export default function App() {
+  const [fontsLoaded] = useFonts({
+    Baloo2_800ExtraBold,
+    Nunito_400Regular,
+    Nunito_600SemiBold,
+    Nunito_700Bold,
+  });
   const [tracks, setTracks] = useState<Track[]>(loadTracks);
   const [repeat, setRepeat] = useState<AudioPlaylistLoopMode>('none');
   const [shuffle, setShuffle] = useState(false);
@@ -44,6 +54,7 @@ export default function App() {
   const [seeking, setSeeking] = useState<number | null>(null);
   const [externalTrack, setExternalTrack] = useState<Track | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
 
   // Só as fontes salvas na abertura: mudar `sources` recriaria a playlist. Depois, usamos add/remove.
   const [initialSources] = useState(() => tracks.map((t) => ({ uri: t.uri })));
@@ -62,7 +73,8 @@ export default function App() {
   const activePlayer = externalTrack ? externalPlayer : playlist;
   const activeStatus = externalTrack ? externalStatus : status;
   const statusError = (activeStatus as { error?: { message?: string; code?: number } }).error;
-  const displayError = error ?? (statusError ? `${statusError.message ?? 'Erro de áudio'} (${statusError.code ?? '?'})` : null);
+  const displayError =
+    error ?? (statusError ? `${statusError.message ?? 'Erro de áudio'} (${statusError.code ?? '?'})` : null);
 
   function showError(e: unknown) {
     setError(e instanceof Error ? e.message : String(e));
@@ -144,6 +156,39 @@ export default function App() {
     setTracks((prev) => prev.filter((_, i) => i !== index));
   }
 
+  function moveTrack(from: number, to: number) {
+    const clampedTo = Math.max(0, Math.min(tracks.length - 1, to));
+    if (from === clampedTo) return;
+    const moved = tracks[from];
+    const nextTracks = [...tracks];
+    nextTracks.splice(from, 1);
+    nextTracks.splice(clampedTo, 0, moved);
+
+    const isMovingCurrent = !externalTrack && status.currentIndex === from;
+    const wasPlaying = status.playing;
+    const currentTime = status.currentTime;
+
+    playlist.remove(from);
+    playlist.insert({ uri: moved.uri }, clampedTo);
+
+    if (isMovingCurrent) {
+      expected.current = clampedTo;
+      playlist.skipTo(clampedTo);
+      playlist.seekTo(currentTime).catch(() => {});
+      if (wasPlaying) playlist.play();
+    } else if (from < status.currentIndex && clampedTo >= status.currentIndex) {
+      expected.current = status.currentIndex - 1;
+    } else if (from > status.currentIndex && clampedTo <= status.currentIndex) {
+      expected.current = status.currentIndex + 1;
+    }
+
+    played.current.clear();
+    setTracks(nextTracks);
+  }
+
+  const moveTrackRef = useRef(moveTrack);
+  moveTrackRef.current = moveTrack;
+
   function playAt(index: number) {
     try {
       setError(null);
@@ -215,10 +260,15 @@ export default function App() {
     setShuffle((s) => !s);
   }
 
+  if (!fontsLoaded) return null;
+
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
-      <Text style={styles.title}>Miautune</Text>
+      <View style={styles.brandRow}>
+        <Image source={require('./assets/icon.png')} style={styles.brandIcon} />
+        <Text style={styles.title}>Miautune</Text>
+      </View>
 
       <View style={styles.nowPlaying}>
         <Text style={styles.trackName} numberOfLines={1}>
@@ -236,9 +286,9 @@ export default function App() {
             await activePlayer.seekTo(v);
             setSeeking(null);
           }}
-          minimumTrackTintColor={ACCENT}
-          maximumTrackTintColor="#332d45"
-          thumbTintColor={ACCENT}
+          minimumTrackTintColor={colors.accent}
+          maximumTrackTintColor={colors.trackInactive}
+          thumbTintColor={colors.accent}
         />
         <View style={styles.timeRow}>
           <Text style={styles.time}>{formatTime(seeking ?? activeStatus.currentTime)}</Text>
@@ -246,18 +296,42 @@ export default function App() {
         </View>
 
         <View style={styles.controls}>
-          <ControlButton label="⏮" onPress={previous} />
-          <ControlButton label={activeStatus.playing ? '⏸' : '▶'} onPress={togglePlay} big />
-          <ControlButton label="⏹" onPress={stop} />
-          <ControlButton label="⏭" onPress={next} />
+          <ControlButton icon="play-skip-back" onPress={previous} />
+          <ControlButton
+            icon={activeStatus.playing ? 'pause' : 'play'}
+            onPress={togglePlay}
+            big
+          />
+          <ControlButton icon="stop" onPress={stop} />
+          <ControlButton icon="play-skip-forward" onPress={next} />
         </View>
 
         <View style={styles.modes}>
-          <Pressable style={[styles.mode, repeat !== 'none' && styles.modeActive]} onPress={() => setRepeat(NEXT_LOOP[repeat])}>
-            <Text style={styles.modeText}>{LOOP_LABEL[repeat]}</Text>
+          <Pressable
+            style={[styles.mode, repeat !== 'none' && styles.modeActive]}
+            onPress={() => setRepeat(NEXT_LOOP[repeat])}
+            accessibilityLabel={`Repetir: ${LOOP_LABEL[repeat]}`}
+          >
+            <View>
+              <Ionicons
+                name="repeat"
+                size={iconSize.md}
+                color={repeat === 'none' ? colors.iconInactive : colors.accent}
+              />
+              {repeat === 'single' && <Text style={styles.loopBadge}>1</Text>}
+            </View>
           </Pressable>
-          <Pressable style={[styles.mode, shuffle && styles.modeActive]} onPress={toggleShuffle}>
-            <Text style={styles.modeText}>🔀 {shuffle ? 'Aleatório' : 'Em ordem'}</Text>
+
+          <Pressable
+            style={[styles.mode, shuffle && styles.modeActive]}
+            onPress={toggleShuffle}
+            accessibilityLabel={shuffle ? 'Aleatório ligado' : 'Em ordem'}
+          >
+            <Ionicons
+              name="shuffle"
+              size={iconSize.md}
+              color={shuffle ? colors.accent : colors.iconInactive}
+            />
           </Pressable>
         </View>
       </View>
@@ -265,26 +339,35 @@ export default function App() {
       <View style={styles.listHeader}>
         <Text style={styles.listTitle}>Lista de reprodução ({tracks.length})</Text>
         <Pressable style={styles.addButton} onPress={() => setBrowserOpen(true)}>
-          <Text style={styles.addText}>📁 Pastas</Text>
+          <Ionicons name="folder" size={iconSize.sm} color={colors.onAccent} />
+          <Text style={styles.addText}>Pastas</Text>
         </Pressable>
       </View>
 
       <FlatList
         data={tracks}
+        scrollEnabled={draggingIndex === null}
         keyExtractor={(item, i) => `${item.uri}-${i}`}
-        ListEmptyComponent={<Text style={styles.empty}>Toque em "📁 Pastas" para adicionar áudios.</Text>}
+        ListEmptyComponent={
+          <Text style={styles.empty}>Toque em "📁 Pastas" para adicionar áudios.</Text>
+        }
         renderItem={({ item, index }) => {
           const active = !externalTrack && index === status.currentIndex;
           return (
-            <Pressable style={[styles.trackRow, active && styles.trackRowActive]} onPress={() => playAt(index)}>
-              <Text style={[styles.trackRowText, active && styles.trackRowTextActive]} numberOfLines={1}>
-                {active && status.playing ? '♪ ' : `${index + 1}. `}
-                {item.name}
-              </Text>
-              <Pressable hitSlop={10} onPress={() => removeTrack(index)}>
-                <Text style={styles.remove}>✕</Text>
-              </Pressable>
-            </Pressable>
+            <DraggableTrackRow
+              item={item}
+              index={index}
+              active={active}
+              playing={active && status.playing}
+              dragging={draggingIndex === index}
+              onPress={() => playAt(index)}
+              onRemove={() => removeTrack(index)}
+              onDragStart={() => setDraggingIndex(index)}
+              onDragEnd={(to) => {
+                setDraggingIndex(null);
+                moveTrackRef.current(index, to);
+              }}
+            />
           );
         }}
       />
@@ -294,45 +377,243 @@ export default function App() {
   );
 }
 
-function ControlButton({ label, onPress, big }: { label: string; onPress: () => void; big?: boolean }) {
+const ROW_HEIGHT = 52;
+const ROW_STEP = ROW_HEIGHT + spacing.xs;
+
+function DraggableTrackRow({
+  item,
+  index,
+  active,
+  playing,
+  dragging,
+  onPress,
+  onRemove,
+  onDragStart,
+  onDragEnd,
+}: {
+  item: Track;
+  index: number;
+  active: boolean;
+  playing: boolean;
+  dragging: boolean;
+  onPress: () => void;
+  onRemove: () => void;
+  onDragStart: () => void;
+  onDragEnd: (toIndex: number) => void;
+}) {
+  const translateY = useRef(new Animated.Value(0)).current;
+  const callbacksRef = useRef({ index, onDragStart, onDragEnd });
+  callbacksRef.current = { index, onDragStart, onDragEnd };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        callbacksRef.current.onDragStart();
+      },
+      onPanResponderMove: (_, gesture) => {
+        translateY.setValue(gesture.dy);
+      },
+      onPanResponderRelease: (_, gesture) => {
+        const offset = Math.round(gesture.dy / ROW_STEP);
+        translateY.setValue(0);
+        callbacksRef.current.onDragEnd(callbacksRef.current.index + offset);
+      },
+      onPanResponderTerminate: () => {
+        translateY.setValue(0);
+        callbacksRef.current.onDragEnd(callbacksRef.current.index);
+      },
+    }),
+  ).current;
+
+  return (
+    <Animated.View
+      style={[
+        styles.trackRow,
+        active && styles.trackRowActive,
+        dragging && styles.trackRowDragging,
+        { transform: [{ translateY }] },
+      ]}
+    >
+      <View {...panResponder.panHandlers} style={styles.dragHandle}>
+        <Ionicons name="reorder-two" size={iconSize.md} color={colors.iconInactive} />
+      </View>
+      <Pressable style={styles.trackContent} onPress={onPress}>
+        <Text
+          style={[styles.trackRowText, active && styles.trackRowTextActive]}
+          numberOfLines={1}
+        >
+          {playing ? '♪ ' : `${index + 1}. `}
+          {item.name}
+        </Text>
+      </Pressable>
+      <Pressable hitSlop={10} onPress={onRemove}>
+        <Ionicons name="close" size={iconSize.sm} color={colors.textMuted} />
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+function ControlButton({
+  icon,
+  onPress,
+  big,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  onPress: () => void;
+  big?: boolean;
+}) {
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [styles.ctrl, big && styles.ctrlBig, pressed && { opacity: 0.6 }]}
     >
-      <Text style={[styles.ctrlText, big && styles.ctrlTextBig]}>{label}</Text>
+      <Ionicons
+        name={icon}
+        size={big ? iconSize.xl : iconSize.lg}
+        color={big ? colors.onAccent : colors.text}
+      />
     </Pressable>
   );
 }
 
-const ACCENT = '#a78bfa';
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#121018', paddingTop: 56, paddingHorizontal: 20 },
-  title: { color: ACCENT, fontSize: 28, fontWeight: '800', marginBottom: 16 },
-  nowPlaying: { backgroundColor: '#1e1a29', borderRadius: 20, padding: 20, marginBottom: 20 },
-  trackName: { color: '#fff', fontSize: 18, fontWeight: '600', marginBottom: 8 },
-  errorText: { color: '#ff8a8a', fontSize: 12, marginBottom: 8 },
+  loopBadge: {
+    position: 'absolute',
+    right: -6,
+    top: -4,
+    fontFamily: font.bold,
+    fontSize: 10,
+    color: colors.accent,
+  },
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+    paddingTop: 56,
+    paddingHorizontal: spacing.xl,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginBottom: spacing.lg,
+  },
+  brandIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.sm,
+  },
+  title: {
+    color: colors.accent,
+    fontFamily: font.display,
+    fontSize: font.title,
+  },
+  nowPlaying: {
+    backgroundColor: colors.card,
+    borderRadius: radius.lg,
+    padding: spacing.xl,
+    marginBottom: spacing.xl,
+  },
+  trackName: {
+    color: colors.text,
+    fontFamily: font.bold,
+    fontSize: font.heading,
+    marginBottom: spacing.sm,
+  },
+  errorText: {
+    color: colors.error,
+    fontFamily: font.regular,
+    fontSize: font.caption,
+    marginBottom: spacing.sm,
+  },
   slider: { marginHorizontal: -10, height: 36 },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  time: { color: '#9a93b0', fontSize: 12 },
-  controls: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', marginTop: 16 },
-  ctrl: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#2a2438', alignItems: 'center', justifyContent: 'center' },
-  ctrlBig: { width: 68, height: 68, borderRadius: 34, backgroundColor: ACCENT },
-  ctrlText: { color: '#fff', fontSize: 20 },
-  ctrlTextBig: { color: '#121018', fontSize: 28 },
-  modes: { flexDirection: 'row', justifyContent: 'center', gap: 12, marginTop: 16 },
-  mode: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 16, backgroundColor: '#2a2438' },
-  modeActive: { backgroundColor: '#4c3d7a' },
-  modeText: { color: '#fff', fontSize: 14 },
-  listHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
-  listTitle: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  addButton: { backgroundColor: ACCENT, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 14 },
-  addText: { color: '#121018', fontWeight: '700' },
-  empty: { color: '#9a93b0', textAlign: 'center', marginTop: 24 },
-  trackRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 12, borderRadius: 12, marginBottom: 4 },
-  trackRowActive: { backgroundColor: '#1e1a29' },
-  trackRowText: { flex: 1, color: '#d6d1e6', fontSize: 15 },
-  trackRowTextActive: { color: ACCENT, fontWeight: '700' },
-  remove: { color: '#9a93b0', fontSize: 16, paddingLeft: 12 },
+  time: { color: colors.textMuted, fontFamily: font.regular, fontSize: font.caption },
+  controls: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+    marginTop: spacing.lg,
+  },
+  ctrl: {
+    width: 52,
+    height: 52,
+    borderRadius: radius.full,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ctrlBig: { width: 68, height: 68, borderRadius: radius.full, backgroundColor: colors.accent },
+  modes: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: spacing.md,
+    marginTop: spacing.lg,
+  },
+  mode: {
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  },
+  modeActive: { backgroundColor: colors.surfaceActive },
+  listHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.sm,
+  },
+  listTitle: {
+    color: colors.text,
+    fontFamily: font.display,
+    fontSize: spacing.lg,
+  },
+  addButton: {
+    backgroundColor: colors.accent,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  addText: { color: colors.onAccent, fontFamily: font.semibold },
+  empty: {
+    color: colors.textMuted,
+    fontFamily: font.regular,
+    textAlign: 'center',
+    marginTop: spacing.xxl,
+  },
+  trackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: ROW_HEIGHT,
+    paddingRight: spacing.md,
+    paddingLeft: spacing.xs,
+    borderRadius: radius.sm,
+    marginBottom: spacing.xs,
+  },
+  trackRowActive: { backgroundColor: colors.card },
+  trackRowDragging: {
+    backgroundColor: colors.surface,
+    zIndex: 10,
+    elevation: 6,
+  },
+  dragHandle: {
+    paddingHorizontal: spacing.sm,
+    height: '100%',
+    justifyContent: 'center',
+  },
+  trackContent: {
+    flex: 1,
+    height: '100%',
+    justifyContent: 'center',
+  },
+  trackRowText: {
+    color: colors.textSecondary,
+    fontFamily: font.semibold,
+    fontSize: font.body,
+  },
+  trackRowTextActive: { color: colors.accent, fontFamily: font.bold },
 });
